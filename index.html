@@ -4042,6 +4042,7 @@
         console.warn("Error guardando ajustes:", err);
       }
       broadcastLiveUpdate("platform_settings_update");
+      syncToCloud("settings", platformSettings);
       applyPlatformSettingsToUi();
       const st = document.getElementById("adjSettingsStatus");
       if (st) st.textContent = "Ajustes guardados.";
@@ -4210,6 +4211,32 @@
           lastSyncedSnapshots.aboutChurch = serialized;
         } catch (err) {}
         if (isAuthenticated) renderAboutChurchSection();
+      }
+    });
+
+    listenCloudDoc("settings", function(remoteSettings) {
+      if (remoteSettings && typeof remoteSettings === "object") {
+        platformSettings = {
+          title: typeof remoteSettings.title === "string" && remoteSettings.title.trim() ? remoteSettings.title.trim() : DEFAULT_PLATFORM_SETTINGS.title,
+          subtitle: typeof remoteSettings.subtitle === "string" && remoteSettings.subtitle.trim() ? remoteSettings.subtitle.trim() : DEFAULT_PLATFORM_SETTINGS.subtitle,
+          welcomeBanner: typeof remoteSettings.welcomeBanner === "string" && remoteSettings.welcomeBanner.trim() ? remoteSettings.welcomeBanner.trim() : DEFAULT_PLATFORM_SETTINGS.welcomeBanner,
+          logoJpg: typeof remoteSettings.logoJpg === "string" ? remoteSettings.logoJpg.trim() : ""
+        };
+        try {
+          const serialized = JSON.stringify(platformSettings);
+          localStorage.setItem(ADMIN_SETTINGS_KEY, serialized);
+          lastSyncedSnapshots.settings = serialized;
+        } catch (err) {}
+        applyPlatformSettingsToUi();
+        if (isAuthenticated) renderAll();
+      }
+    });
+
+    rtdb.ref(".info/connected").on("value", function(snap) {
+      const connected = Boolean(snap && snap.val());
+      const textEl = document.getElementById("globalLiveSyncText");
+      if (textEl) {
+        textEl.textContent = connected ? "En vivo · Conectado" : "Sin conexión a nube";
       }
     });
 
