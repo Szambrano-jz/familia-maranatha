@@ -4,13 +4,6 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="theme-color" content="#1e3a5f" />
-    <link rel="manifest" href="./manifest.json" />
-  <meta name="apple-mobile-web-app-capable" content="yes" />
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
-  <meta name="apple-mobile-web-app-title" content="Maranatha" />
-  <meta name="mobile-web-app-capable" content="yes" />
-  <link rel="icon" type="image/svg+xml" href="./icon.svg" />
-  <link rel="apple-touch-icon" href="./icon-192.png" />
   <title>Família Maranatha — Jehová Justicia Nuestra</title>
   <script src="https://cdn.tailwindcss.com"></script>
   <style>
@@ -1091,6 +1084,49 @@
     <span>Salir de vista previa</span>
   </button>
 
+  <!-- Firebase Realtime Database SDK (compat) -->
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+  <script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-database-compat.js"></script>
+  <script>
+    firebase.initializeApp({
+      apiKey: "AIzaSyCeTmJrh5qpO-3MxGdTPI5Sqm8GodyFGDc",
+      authDomain: "familia-maranatha-f1efb.firebaseapp.com",
+      databaseURL: "https://familia-maranatha-f1efb-default-rtdb.firebaseio.com",
+      projectId: "familia-maranatha-f1efb",
+      storageBucket: "familia-maranatha-f1efb.firebasestorage.app",
+      messagingSenderId: "1029887072414",
+      appId: "1:1029887072414:web:2098671408e54c0469838f",
+      measurementId: "G-RE7VRWPTMK"
+    });
+
+    const rtdb = firebase.database();
+    const rtdbRoot = rtdb.ref("familia_maranatha_sync");
+
+    function syncToCloud(keyName, dataObj) {
+      if (!rtdbRoot || !dataObj) return;
+      rtdbRoot.child(keyName).set({
+        payload: JSON.stringify(dataObj),
+        updatedAt: Date.now()
+      }).catch(function(err) {
+        console.warn("Error subiendo a Realtime Database (" + keyName + "):", err);
+      });
+    }
+
+    function listenCloudDoc(keyName, onRemoteData) {
+      if (!rtdbRoot || typeof onRemoteData !== "function") return;
+      rtdbRoot.child(keyName).on("value", function(snap) {
+        const val = snap.val();
+        if (!val || !val.payload) return;
+        try {
+          const parsed = JSON.parse(val.payload);
+          onRemoteData(parsed);
+        } catch (err) {
+          console.warn("Error leyendo Realtime Database (" + keyName + "):", err);
+        }
+      });
+    }
+  </script>
+
   <script>
     const MONTHS = ["Enero","Febrero","Marzo","Abril","Mayo","Junio","Julio","Agosto","Septiembre","Octubre","Noviembre","Diciembre"];
     const WEEK_DAYS_AGENDA = ["Lunes", "Martes", "Miércoles", "Jueves", "Viernes", "Sábado", "Domingo"];
@@ -1281,6 +1317,7 @@
         console.warn("Error guardando información de Sobre iglesia:", err);
       }
       broadcastLiveUpdate("about_church_update", meta || {});
+      syncToCloud("about", aboutChurchState);
     }
 
     function completeSessionEntry(opts) {
@@ -1431,6 +1468,7 @@
         console.warn("Error guardando cuentas:", err);
       }
       broadcastLiveUpdate("admin_users_update", meta || {});
+      syncToCloud("users", adminUsersState);
     }
 
     function getUserRestriction(email) {
@@ -1478,6 +1516,7 @@
         console.warn("Error guardando notas:", err);
       }
       broadcastLiveUpdate("admin_notes_update", meta || {});
+      syncToCloud("personal", adminPersonalState);
     }
 
     function createDefaultChurchData(churchName) {
@@ -1549,6 +1588,7 @@
         console.warn("Error guardando estado:", err);
       }
       broadcastLiveUpdate("state_update", meta || {});
+      syncToCloud("state", state);
     }
 
     function populateChurchSelect(selectedName) {
@@ -4116,16 +4156,64 @@
     updateStep1PastorHierarchyUi();
     applyPlatformSettingsToUi();
     renderUserNotificationsBell();
+    listenCloudDoc("state", function(remoteState) {
+      if (remoteState && typeof remoteState === "object") {
+        state = remoteState;
+        try {
+          const serialized = JSON.stringify(state);
+          localStorage.setItem(STORAGE_KEY, serialized);
+          lastSyncedSnapshots.state = serialized;
+        } catch (err) {}
+        if (!currentChurch || !state[currentChurch]) currentChurch = getChurchNames()[0] || "";
+        populateChurchSelect(currentChurch);
+        if (isAuthenticated) renderAll();
+        renderUserNotificationsBell();
+      }
+    });
+
+    listenCloudDoc("users", function(remoteUsers) {
+      if (remoteUsers && Array.isArray(remoteUsers.accounts)) {
+        adminUsersState = remoteUsers;
+        try {
+          const serialized = JSON.stringify(adminUsersState);
+          localStorage.setItem(ADMIN_USERS_KEY, serialized);
+          lastSyncedSnapshots.users = serialized;
+        } catch (err) {}
+        checkActiveSessionRestriction();
+        if (isAuthenticated) renderAll();
+      }
+    });
+
+    listenCloudDoc("personal", function(remotePersonal) {
+      if (remotePersonal && typeof remotePersonal === "object") {
+        adminPersonalState = {
+          notepad: typeof remotePersonal.notepad === "string" ? remotePersonal.notepad : "",
+          reminders: Array.isArray(remotePersonal.reminders) ? remotePersonal.reminders : [],
+          supportRequests: Array.isArray(remotePersonal.supportRequests) ? remotePersonal.supportRequests : []
+        };
+        try {
+          const serialized = JSON.stringify(adminPersonalState);
+          localStorage.setItem(ADMIN_NOTES_KEY, serialized);
+          lastSyncedSnapshots.notes = serialized;
+        } catch (err) {}
+        if (isAuthenticated) renderAll();
+        renderUserNotificationsBell();
+      }
+    });
+
+    listenCloudDoc("about", function(remoteAbout) {
+      if (remoteAbout && typeof remoteAbout === "object") {
+        aboutChurchState = remoteAbout;
+        try {
+          const serialized = JSON.stringify(aboutChurchState);
+          localStorage.setItem(ABOUT_CHURCH_KEY, serialized);
+          lastSyncedSnapshots.aboutChurch = serialized;
+        } catch (err) {}
+        if (isAuthenticated) renderAboutChurchSection();
+      }
+    });
+
     setInterval(ensureHierarchyVisibleInCreator, 800);
-  </script>
-  <script>
-    if ('serviceWorker' in navigator) {
-      window.addEventListener('load', () => {
-        navigator.serviceWorker.register('./sw.js').catch((err) => {
-          console.warn('No se pudo registrar el Service Worker:', err);
-        });
-      });
-    }
   </script>
 </body>
 </html>
