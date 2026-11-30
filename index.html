@@ -4520,7 +4520,12 @@
       if (listEl) {
         const churches = getChurchNames();
         listEl.innerHTML = churches.length
-          ? churches.map((c) => `<div class="list-item" style="padding:8px 10px; margin-bottom:6px;"><strong style="color:var(--primary);">${esc(c)}</strong></div>`).join("")
+          ? churches.map((c) => `
+              <div class="list-item" style="display:flex; justify-content:space-between; align-items:center; gap:8px; padding:8px 10px; margin-bottom:6px;">
+                <strong style="color:var(--primary);">${esc(c)}</strong>
+                <button type="button" class="btn-danger-sm adj-remove-church-btn" data-church-name="${esc(c)}">Quitar</button>
+              </div>
+            `).join("")
           : `<p style="font-size:0.8rem; color:var(--muted);">0 iglesias registradas.</p>`;
       }
     }
@@ -4587,6 +4592,39 @@
       if (st) st.textContent = `Sede "${name}" agregada.`;
       saveState({ church: name, section: "createChurch" });
       populateChurchSelect(name);
+      renderAll();
+    });
+
+    document.addEventListener("click", (e) => {
+      const target = e.target && e.target.nodeType === 1 ? e.target : (e.target && e.target.parentElement);
+      const removeChurchBtn = target && target.closest ? target.closest(".adj-remove-church-btn") : null;
+      if (!removeChurchBtn || !isSuperAdmin) return;
+      const churchToRemove = removeChurchBtn.dataset.churchName || "";
+      if (!churchToRemove || !state[churchToRemove]) return;
+
+      delete state[churchToRemove];
+      const remaining = getChurchNames();
+      if (currentChurch === churchToRemove) {
+        currentChurch = remaining[0] || "";
+      }
+
+      try {
+        const serialized = JSON.stringify(state);
+        localStorage.setItem(STORAGE_KEY, serialized);
+        lastSyncedSnapshots.state = serialized;
+      } catch (err) {
+        console.warn("Error guardando eliminación de sede:", err);
+      }
+
+      broadcastLiveUpdate("delete_church", { church: churchToRemove });
+      syncToCloud("state", state);
+
+      const st = document.getElementById("adjChurchStatus");
+      if (st) {
+        st.classList.remove("error");
+        st.textContent = `Sede "${churchToRemove}" eliminada.`;
+      }
+      populateChurchSelect(currentChurch);
       renderAll();
     });
 
@@ -5727,318 +5765,43 @@
           renderSheets();
         }
       }
-    });
 
-    function renderStrategies() {
-      const listEl = document.getElementById("strategiesList");
-      if (!listEl) return;
-      const d = getData();
-      const items = Array.isArray(d.strategies) ? d.strategies : [];
-      const canEdit = canEditOwnChurchSections();
-
-      const editorHtml = canEdit ? `
-        <div style="background:#f8fafc; border:1px solid var(--border); border-radius:12px; padding:12px; margin-bottom:12px;">
-          <strong style="font-size:0.86rem; color:var(--primary); display:block; margin-bottom:4px;">Nueva estrategia o protocolo</strong>
-          <input type="text" id="ownStrategyTitleInput" placeholder="Nombre de la estrategia" />
-          <textarea id="ownStrategyStepsInput" style="margin-top:8px;" placeholder="Pasos y metas de implementación..."></textarea>
-          <button type="button" class="btn accent" id="ownSaveStrategyBtn" style="margin-top:8px;">Guardar estrategia</button>
-          <div class="status" id="ownStrategyStatus"></div>
-        </div>
-      ` : "";
-
-      const listHtml = items.length
-        ? items.map((st, idx) => `
-            <div class="list-item">
-              <div class="top-bar">
-                <strong style="color:var(--primary);">${esc(st.title || "Estrategia")}</strong>
-                ${canEdit ? `<button type="button" class="btn-danger-sm own-del-strategy-btn" data-idx="${idx}">Eliminar</button>` : ""}
-              </div>
-              <p style="font-size:0.84rem; margin-top:4px; white-space:pre-line;">${esc(st.steps || "")}</p>
-            </div>
-          `).join("")
-        : `<p style="font-size:0.82rem; color:var(--muted);">Sin estrategias registradas todavía.</p>`;
-
-      listEl.innerHTML = editorHtml + listHtml;
-    }
-
-    function renderPosts() {
-      const listEl = document.getElementById("postsList");
-      if (!listEl) return;
-      const d = getData();
-      const posts = Array.isArray(d.posts) ? d.posts : [];
-      const isLeaderSession = !isSuperAdmin && selectedRole === "Líder";
-      const canEdit = canEditOwnChurchSections();
-
-      const pastorBannerHtml = isLeaderSession ? buildLeaderPastorInstructionBanner(d) : "";
-      const editorHtml = canEdit ? `
-        <div style="background:#f8fafc; border:1px solid var(--border); border-radius:12px; padding:12px; margin-bottom:12px;">
-          <strong style="font-size:0.86rem; color:var(--primary); display:block; margin-bottom:4px;">Publicar comunicado oficial</strong>
-          <input type="text" id="ownPostTitleInput" placeholder="Título del comunicado" />
-          <textarea id="ownPostBodyInput" style="margin-top:8px;" placeholder="Mensaje oficial para la congregación o discípulos..."></textarea>
-          <button type="button" class="btn accent" id="ownSavePostBtn" style="margin-top:8px;">Publicar comunicado</button>
-          <div class="status" id="ownPostStatus"></div>
-        </div>
-      ` : "";
-
-      const listHtml = posts.length
-        ? posts.map((po, idx) => `
-            <div class="post">
-              <div class="post-meta">
-                <strong>${esc(po.title || "Comunicado")}</strong>
-                ${canEdit ? `<button type="button" class="btn-danger-sm own-del-post-btn" data-idx="${idx}">Eliminar</button>` : ""}
-              </div>
-              <p style="font-size:0.84rem; white-space:pre-line;">${esc(po.body || "")}</p>
-            </div>
-          `).join("")
-        : `<p style="font-size:0.82rem; color:var(--muted);">Sin comunicados publicados todavía.</p>`;
-
-      listEl.innerHTML = pastorBannerHtml + editorHtml + listHtml;
-    }
-
-    bindEvent("submitMinistryRequestBtn", "click", () => {
-      const areaSel = document.getElementById("ministryAreaSelect");
-      const availInp = document.getElementById("ministryAvailabilityInput");
-      const motInp = document.getElementById("ministryMotivationTextarea");
-      const stEl = document.getElementById("ministryRequestStatus");
-      const area = areaSel ? areaSel.value : "Alabanza y Adoración";
-      const availability = availInp ? availInp.value.trim() : "";
-      const motivation = motInp ? motInp.value.trim() : "";
-      if (!motivation) {
-        if (stEl) {
-          stEl.textContent = "Escribe tu motivación para servir.";
-          stEl.classList.add("error");
+      if (target.id === "ownSavePastorBtn" && canEditOwnChurchSections()) {
+        const name = document.getElementById("ownPastorNameInput")?.value.trim() || "";
+        const role = document.getElementById("ownPastorRoleInput")?.value.trim() || "Pastor";
+        const bio = document.getElementById("ownPastorBioInput")?.value.trim() || "";
+        const st = document.getElementById("ownPastorStatus");
+        if (!name || !bio) {
+          if (st) { st.textContent = "Completa nombre y cobertura o reseña."; st.classList.add("error"); }
+          return;
         }
+        if (!Array.isArray(d.pastors)) d.pastors = [];
+        d.pastors.unshift({ id: "pst_" + Date.now(), name, role, bio });
+        saveState({ church: currentChurch, section: "pastors" });
+        renderAll();
         return;
       }
-      const author = getSocialAuthorIdentity();
-      const targetCh = currentChurch || getChurchNames()[0] || "Sede Central";
-      const d = getData(targetCh);
-      if (!Array.isArray(d.ministryRequests)) d.ministryRequests = [];
-      d.ministryRequests.unshift({
-        id: "mreq_" + Date.now(),
-        requesterName: author.name,
-        requesterEmail: author.email,
-        area,
-        availability,
-        motivation: availability ? `${motivation} (Disponibilidad: ${availability})` : motivation
-      });
-      if (availInp) availInp.value = "";
-      if (motInp) motInp.value = "";
-      if (stEl) {
-        stEl.classList.remove("error");
-        stEl.textContent = "Solicitud de ministerio enviada.";
-      }
-      saveState({ church: targetCh, section: "ministryRequests" });
-      renderMinistryRequestsSection();
-    });
 
-    let wizardStep = 1;
-
-    function updateAccountWizardStep(nextStep) {
-      wizardStep = Math.min(3, Math.max(1, Number(nextStep) || 1));
-      const badge = document.getElementById("accountWizardStepBadge");
-      if (badge) badge.textContent = `Etapa ${wizardStep} de 3`;
-
-      [1, 2, 3].forEach((n) => {
-        const box = document.getElementById(`accountStep${n}Box`);
-        const tab = document.getElementById(`wizardTab${n}`);
-        if (box) box.classList.toggle("hidden", n !== wizardStep);
-        if (tab) {
-          tab.style.background = n === wizardStep ? "var(--primary)" : "#e5e7eb";
-          tab.style.color = n === wizardStep ? "#ffffff" : "var(--muted)";
-        }
-      });
-
-      const roleVal = document.getElementById("accRoleSelect")?.value || "Pastor";
-      const pastorBox = document.getElementById("accStep1PastorHierarchyBox");
-      if (pastorBox) pastorBox.classList.toggle("hidden", roleVal !== "Pastor");
-
-      const pastorType = document.getElementById("accStep1PastorTypeSelect")?.value || "Pastor de Sede";
-      const diffText = document.getElementById("accStep1PastorDiffText");
-      if (diffText) {
-        if (pastorType === "Apóstol Jefe Encargado") {
-          diffText.textContent = "Cobertura apostólica sobre todas las iglesias, sedes y pastores.";
-        } else if (pastorType === "Pastor de Sede") {
-          diffText.textContent = "Dirección pastoral de una sede específica y supervisión de sus líderes.";
-        } else {
-          diffText.textContent = "Acompañamiento pastoral, consejería y apoyo ministerial en la sede.";
-        }
-      }
-
-      if (wizardStep === 3) {
-        const chSel = document.getElementById("accChurchSelect");
-        const covSel = document.getElementById("accCoveragePastorInput");
-        const churches = getChurchNames();
-        if (chSel) {
-          chSel.innerHTML = (roleVal === "Pastor" && pastorType === "Apóstol Jefe Encargado")
-            ? `<option value="Todas las iglesias">Todas las iglesias</option>` + churches.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join("")
-            : churches.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join("");
-        }
-        const accs = Array.isArray(adminUsersState.accounts) ? adminUsersState.accounts : [];
-        let mentors = accs.filter((a) => a && (a.role === "Pastores" || a.role === "Líder"));
-        if (roleVal === "Pastor" && pastorType === "Pastor de Sede") {
-          mentors = accs.filter((a) => a && isApostleAccount(a));
-        }
-        if (covSel) {
-          covSel.innerHTML = `<option value="">Sin cobertura superior</option>` +
-            mentors.map((m) => `<option value="${esc(m.name || m.email)}">${esc(m.name || m.email)} (${esc(m.pastorType || m.roleLabel || m.role)})</option>`).join("");
-        }
-        const summaryEl = document.getElementById("accountStep3Summary");
-        const fName = document.getElementById("accFirstNameInput")?.value.trim() || "";
-        const lName = document.getElementById("accLastNameInput")?.value.trim() || "";
-        const em = document.getElementById("accEmailInput")?.value.trim() || "";
-        if (summaryEl) {
-          summaryEl.innerHTML = `<strong>Resumen:</strong> ${esc((fName + " " + lName).trim() || "Nuevo usuario")} · ${esc(em)} · Nivel: <strong>${esc(roleVal)}</strong>`;
-        }
-      }
-    }
-
-    bindEvent("accRoleSelect", "change", () => updateAccountWizardStep(wizardStep));
-    bindEvent("accStep1PastorTypeSelect", "change", () => updateAccountWizardStep(wizardStep));
-    bindEvent("accNextToStep2Btn", "click", () => updateAccountWizardStep(2));
-    bindEvent("accBackToStep1Btn", "click", () => updateAccountWizardStep(1));
-    bindEvent("accNextToStep3Btn", "click", () => updateAccountWizardStep(3));
-    bindEvent("accBackToStep2Btn", "click", () => updateAccountWizardStep(2));
-
-    bindEvent("accFinishCreateBtn", "click", () => {
-      if (!isSuperAdmin) return;
-      const roleVal = document.getElementById("accRoleSelect")?.value || "Pastor";
-      const pastorType = roleVal === "Pastor" ? (document.getElementById("accStep1PastorTypeSelect")?.value || "Pastor de Sede") : "";
-      const fName = document.getElementById("accFirstNameInput")?.value.trim() || "";
-      const lName = document.getElementById("accLastNameInput")?.value.trim() || "";
-      const email = document.getElementById("accEmailInput")?.value.trim().toLowerCase() || "";
-      const password = document.getElementById("accPasswordInput")?.value.trim() || "Maranatha2026";
-      const church = document.getElementById("accChurchSelect")?.value || currentChurch || getChurchNames()[0] || "Sede Central";
-      const coveragePastor = document.getElementById("accCoveragePastorInput")?.value || "";
-      const area = document.getElementById("accCoverageAreaInput")?.value.trim() || "Ministerio General";
-      const stEl = document.getElementById("accountWizardStatus");
-
-      if (!email || !email.includes("@")) {
-        if (stEl) {
-          stEl.textContent = "Ingresa un correo electrónico válido en la Etapa 2.";
-          stEl.classList.add("error");
+      const delPst = target.closest(".own-del-pastor-btn");
+      if (delPst && canEditOwnChurchSections()) {
+        const idx = Number(delPst.dataset.idx);
+        if (Array.isArray(d.pastors) && idx >= 0) {
+          d.pastors.splice(idx, 1);
+          saveState({ church: currentChurch, section: "pastors" });
+          renderAll();
         }
         return;
       }
 
-      const roleMap = {
-        Pastor: "Pastores",
-        Líder: "Líder",
-        Discípulo: "Discípulos",
-        Congregante: "Congregantes",
-        Especiales: "Líder"
-      };
-      const fullName = `${fName} ${lName}`.trim() || email.split("@")[0];
-      adminUsersState.accounts = Array.isArray(adminUsersState.accounts) ? adminUsersState.accounts : [];
-      adminUsersState.accounts.unshift({
-        id: "acc_" + Date.now() + "_" + Math.random().toString(36).slice(2, 6),
-        name: fullName,
-        email,
-        password,
-        church,
-        role: roleMap[roleVal] || "Congregantes",
-        roleLabel: roleVal,
-        pastorType,
-        coveragePastor,
-        assignedPeople: [],
-        area,
-        restriction: "Activo",
-        restrictionReason: ""
-      });
-
-      if (document.getElementById("accFirstNameInput")) document.getElementById("accFirstNameInput").value = "";
-      if (document.getElementById("accLastNameInput")) document.getElementById("accLastNameInput").value = "";
-      if (document.getElementById("accEmailInput")) document.getElementById("accEmailInput").value = "";
-      if (document.getElementById("accPasswordInput")) document.getElementById("accPasswordInput").value = "";
-      if (document.getElementById("accCoverageAreaInput")) document.getElementById("accCoverageAreaInput").value = "";
-
-      if (stEl) {
-        stEl.classList.remove("error");
-        stEl.textContent = `Cuenta creada para ${fullName}.`;
-      }
-      saveAdminUsersData({ section: "create_account", email });
-      updateAccountWizardStep(1);
-      renderAll();
-    });
-
-    function populateRestrictionSelectors() {
-      const chSel = document.getElementById("restUserChurchSelect");
-      const covSel = document.getElementById("restCoverageSelect");
-      const usrSel = document.getElementById("restUserNameSelect");
-      if (!chSel || !usrSel) return;
-
-      const churches = getChurchNames();
-      const prevCh = chSel.value;
-      chSel.innerHTML = `<option value="ALL">Todas las iglesias</option>` +
-        churches.map((c) => `<option value="${esc(c)}">${esc(c)}</option>`).join("");
-      if (prevCh && (prevCh === "ALL" || churches.includes(prevCh))) chSel.value = prevCh;
-
-      if (covSel) {
-        covSel.innerHTML = `
-          <option value="ALL">Todos los niveles</option>
-          <option value="Pastores">Pastores</option>
-          <option value="Líder">Líder</option>
-          <option value="Discípulos">Discípulos</option>
-          <option value="Congregantes">Congregantes</option>
-        `;
-      }
-
-      const accs = Array.isArray(adminUsersState.accounts) ? adminUsersState.accounts : [];
-      const chosenCh = chSel.value || "ALL";
-      const chosenRole = covSel ? covSel.value : "ALL";
-      const filtered = accs.filter((a) => {
-        if (!a) return false;
-        const chOk = chosenCh === "ALL" || a.church === chosenCh || a.church === "Todas las iglesias";
-        const roleOk = !chosenRole || chosenRole === "ALL" || a.role === chosenRole;
-        return chOk && roleOk;
-      });
-
-      const prevUsr = usrSel.value;
-      usrSel.innerHTML = filtered.length
-        ? filtered.map((u) => `<option value="${esc(u.email || u.name)}">${esc(u.name || u.email)} (${esc(u.restriction || "Activo")})</option>`).join("")
-        : `<option value="">Sin usuarios en este filtro</option>`;
-      if (prevUsr && Array.from(usrSel.options).some((o) => o.value === prevUsr)) usrSel.value = prevUsr;
-    }
-
-    function renderUserRestrictions() {
-      const listEl = document.getElementById("userRestrictionsList");
-      if (!listEl) return;
-      const accs = Array.isArray(adminUsersState.accounts) ? adminUsersState.accounts : [];
-      const restricted = accs.filter((a) => a && a.restriction && a.restriction !== "Activo");
-      listEl.innerHTML = restricted.length
-        ? restricted.map((u) => `
-            <div class="list-item" style="border-left-color:var(--error);">
-              <div class="top-bar">
-                <strong style="color:var(--primary);">${esc(u.name || u.email)}</strong>
-                <span class="badge" style="background:#ffe4e6; color:#be123c;">${esc(u.restriction)}</span>
-              </div>
-              <div style="font-size:0.75rem; color:var(--muted);">${esc(u.email || "")} · ${esc(u.church || "")}</div>
-            </div>
-          `).join("")
-        : `<p style="font-size:0.8rem; color:var(--muted);">Todos los usuarios están activos actualmente.</p>`;
-    }
-
-    bindEvent("restUserChurchSelect", "change", () => populateRestrictionSelectors());
-    bindEvent("restCoverageSelect", "change", () => populateRestrictionSelectors());
-
-    bindEvent("saveUserRestrictionBtn", "click", () => {
-      if (!isSuperAdmin) return;
-      const targetEmail = document.getElementById("restUserNameSelect")?.value || "";
-      const nextStatus = document.getElementById("restStatusSelect")?.value || "Activo";
-      const stEl = document.getElementById("restrictionStatus");
-      if (!targetEmail) return;
-      const acc = (adminUsersState.accounts || []).find(
-        (a) => a && normalizePersonKey(a.email || a.name) === normalizePersonKey(targetEmail)
-      );
-      if (acc) {
-        acc.restriction = nextStatus;
-        saveAdminUsersData({ section: "user_restriction", email: acc.email });
-        if (stEl) {
-          stEl.classList.remove("error");
-          stEl.textContent = `Estado actualizado a "${nextStatus}" para ${acc.name || acc.email}.`;
-        }
-        populateRestrictionSelectors();
-        renderUserRestrictions();
+      const notifCard = target.closest(".notif-item-card");
+      if (notifCard && notifCard.dataset.notifId) {
+        const nId = notifCard.dataset.notifId;
+        try {
+          const parsed = JSON.parse(localStorage.getItem(NOTIF_READ_STORAGE_KEY) || "[]");
+          const next = Array.isArray(parsed) ? Array.from(new Set([...parsed, nId])) : [nId];
+          localStorage.setItem(NOTIF_READ_STORAGE_KEY, JSON.stringify(next));
+        } catch (_) {}
+        renderUserNotificationsBell();
       }
     });
 
@@ -6482,17 +6245,25 @@
       }
     }
 
-    listenCloudDoc("state", (remoteState) => {
-      if (remoteState && typeof remoteState === "object") {
-        state = mergeNonDestructiveStateMap(state, remoteState);
-        if (!currentChurch || !state[currentChurch]) {
-          currentChurch = getChurchNames()[0] || "";
+    // Verificación interna no intrusiva para confirmar que módulos y controles clave existen y responden
+    function verifySystemHealth() {
+      try {
+        const requiredIds = [
+          "preAuthSection", "postAuthSection", "loginBtn", "adminDrawerLoginBtn",
+          "superAdminHomeCard", "superAdminAccountCreatorCard", "superAdminAjustesCard",
+          "whatsappChatSectionCard", "liveSocialPortalSection", "supportBtn"
+        ];
+        const missing = requiredIds.filter((id) => !document.getElementById(id));
+        if (missing.length > 0) {
+          console.warn("Elementos faltantes en verificación:", missing);
         }
-        populateChurchSelect(currentChurch);
-        renderUserNotificationsBell();
-        if (isAuthenticated) renderAll();
+        if (typeof renderAll !== "function" || typeof navigateTo !== "function") {
+          console.warn("Funciones principales no disponibles.");
+        }
+      } catch (err) {
+        console.warn("Error en verificación interna:", err);
       }
-    });
+    }
 
     listenCloudDoc("users", (remoteUsers) => {
       if (remoteUsers && typeof remoteUsers === "object") {
@@ -6546,6 +6317,7 @@
     updateExitPreviewFab();
     renderUserNotificationsBell();
     renderAdminAccountAccessSection();
+    verifySystemHealth();
     setInterval(ensureHierarchyVisibleInCreator, 800);
   </script>
 </body>
