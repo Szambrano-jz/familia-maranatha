@@ -1513,6 +1513,7 @@
     const OS_NOTIF_PERM_ASKED_KEY = "familia_maranatha_os_notif_perm_asked_v1";
     const SYNC_SNAPSHOTS_KEY = "familia_maranatha_sync_snapshots_v1";
     const SYNC_MERGED_FINGERPRINTS_KEY = "familia_maranatha_sync_merged_fp_v1";
+    const UPDATE_GUARD_KEY = "familia_maranatha_update_guard_v1";
     const LIVE_SYNC_CHANNEL_NAME = "familia_maranatha_live_sync_v1";
     const SESSION_INSTANCE_ID = "sess_" + Date.now() + "_" + Math.random().toString(36).slice(2, 8);
     let osTopBannerTimeout = null;
@@ -1578,6 +1579,17 @@
             const parsedUsers = JSON.parse(rawUsers);
             if (parsedUsers && Array.isArray(parsedUsers.accounts) && parsedUsers.accounts.length === 0) {
               localStorage.setItem(ADMIN_USERS_KEY, JSON.stringify({ accounts: defaultAccounts }));
+            } else if (parsedUsers && Array.isArray(parsedUsers.accounts)) {
+              const sanitized = parsedUsers.accounts.map((acc) => {
+                if (!acc || typeof acc !== "object") return acc;
+                return {
+                  ...acc,
+                  assignedPeople: Array.isArray(acc.assignedPeople) ? Array.from(new Set(acc.assignedPeople)) : [],
+                  restriction: acc.restriction || "Activo",
+                  restrictionReason: typeof acc.restrictionReason === "string" ? acc.restrictionReason : ""
+                };
+              });
+              localStorage.setItem(ADMIN_USERS_KEY, JSON.stringify({ ...parsedUsers, accounts: sanitized }));
             }
           } catch (_) {}
         }
@@ -1603,6 +1615,12 @@
         if (localStorage.getItem(ADMIN_SETTINGS_KEY) === null) {
           localStorage.setItem(ADMIN_SETTINGS_KEY, JSON.stringify({}));
         }
+
+        const guardSnapshot = {
+          lastUpdateAt: new Date().toISOString(),
+          mode: "non_destructive_preserve"
+        };
+        localStorage.setItem(UPDATE_GUARD_KEY, JSON.stringify(guardSnapshot));
       } catch (err) {
         console.warn("Error verificando persistencia no destructiva:", err);
       }
@@ -1673,14 +1691,29 @@
       const byKey = new Map();
       localAccs.forEach((acc, idx) => {
         if (!acc || typeof acc !== "object") return;
-        const key = acc.id || (acc.email || acc.username || `local_${idx}`).toLowerCase();
-        byKey.set(key, acc);
+        const key = (acc.email || acc.id || acc.name || `local_${idx}`).toString().trim().toLowerCase();
+        byKey.set(key, {
+          ...acc,
+          assignedPeople: Array.isArray(acc.assignedPeople) ? Array.from(new Set(acc.assignedPeople)) : []
+        });
       });
       remoteAccs.forEach((acc, idx) => {
         if (!acc || typeof acc !== "object") return;
-        const key = acc.id || (acc.email || acc.username || `remote_${idx}`).toLowerCase();
+        const key = (acc.email || acc.id || acc.name || `remote_${idx}`).toString().trim().toLowerCase();
         const prev = byKey.get(key) || {};
-        byKey.set(key, { ...prev, ...acc });
+        const mergedAssigned = Array.from(new Set([
+          ...(Array.isArray(prev.assignedPeople) ? prev.assignedPeople : []),
+          ...(Array.isArray(acc.assignedPeople) ? acc.assignedPeople : [])
+        ]));
+        byKey.set(key, {
+          ...prev,
+          ...acc,
+          password: acc.password || prev.password || "",
+          church: acc.church || prev.church || "",
+          role: acc.role || prev.role || "Congregantes",
+          restriction: acc.restriction || prev.restriction || "Activo",
+          assignedPeople: mergedAssigned
+        });
       });
       return {
         ...(localUsersObj && typeof localUsersObj === "object" ? localUsersObj : {}),
