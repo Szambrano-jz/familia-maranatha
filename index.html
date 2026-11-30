@@ -1691,12 +1691,6 @@
   }
 
   let state = loadInitialState();
-  if (Object.keys(state).length === 0) {
-    state["Sede Central"] = createDefaultChurchData("Sede Central");
-    try {
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(state));
-    } catch (_) {}
-  }
 
   function getRoleFigurineHtml(roleOrLabel) {
     try {
@@ -4525,7 +4519,9 @@
       }
       if (listEl) {
         const churches = getChurchNames();
-        listEl.innerHTML = churches.map((c) => `<div class="list-item" style="padding:8px 10px; margin-bottom:6px;"><strong style="color:var(--primary);">${esc(c)}</strong></div>`).join("");
+        listEl.innerHTML = churches.length
+          ? churches.map((c) => `<div class="list-item" style="padding:8px 10px; margin-bottom:6px;"><strong style="color:var(--primary);">${esc(c)}</strong></div>`).join("")
+          : `<p style="font-size:0.8rem; color:var(--muted);">0 iglesias registradas.</p>`;
       }
     }
 
